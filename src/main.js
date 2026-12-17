@@ -12,12 +12,13 @@
 //
 // Discord ile aynı tercih: Electron + sabit Chromium. Tauri/WebKitGTK
 // yolunda WebRTC (LiveKit) güvenilir değil.
-import { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, ipcMain, nativeImage, session, shell } from 'electron';
 import updaterPkg from 'electron-updater';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import { spawn } from 'node:child_process';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -206,6 +207,56 @@ if (!gotLock) {
 let win = null;
 let tray = null;
 let quitting = false;
+// son okunmamış sayacı — tepsideyken artınca Discord gibi ses + OS bildirimi
+let prevUnread = 0;
+
+// ---------- tepsi bildirim sesi (Discord mantığı) ----------
+// Pencere tepsiye gizliyken renderer'ın HTMLAudio sesi bazı Linux
+// kurulumlarında çıkmıyor. main tarafı page-title olayıyla okunmamış
+// sayacı zaten izliyor: sayaç artarken pencere gizliyse zili MAIN çalar
+// (paplay → PulseAudio/PipeWire; yoksa Electron shell.beep) ve OS
+// bildirimi basar. Tepsi menüsündeki "Bildirim sesi" anahtarıyla kapanır.
+function playNotifyChime() {
+  if (loadConfig().notifySound === false) return;
+  try {
+    const src = path.join(WEBAPP, 'sounds', 'msg.mp3');
+    if (fs.existsSync(src)) {
+      const tmp = path.join(app.getPath('temp'), `postacim-chime-${process.pid}.mp3`);
+      fs.copyFileSync(src, tmp);
+      const p = spawn('paplay', [tmp], { stdio: 'ignore' });
+      p.on('error', () => shell.beep());
+      p.on('exit', (code) => {
+        fs.rmSync(tmp, { force: true });
+        if (code !== 0) shell.beep();
+      });
+      return;
+    }
+  } catch {
+    // pinned bundle yok (dev klonu) — beep'e düş
+  }
+  shell.beep();
+}
+
+function notifyUnreadIncrease(n) {
+  playNotifyChime();
+  try {
+    const note = new Notification('postacim', {
+      body: `${n} okunmamış mesaj`,
+      icon: ICON,
+      // tek bayrak: aynı anda birikmişse öncekinin üstüne yaz
+      toastId: 'postacim-unread',
+    });
+    note.on('click', () => {
+      if (win) {
+        win.show();
+        win.focus();
+      }
+    });
+    note.show();
+  } catch {
+    // libnotify olmayan ortam — zil yeterli
+  }
+}
 
 // ---------- ekran paylaşımı kaynak seçici ----------
 
@@ -538,6 +589,9 @@ function wireWindowEvents() {
       // Unity/dock dışı ortamlar — önemsiz
     }
     if (tray) tray.setToolTip(n > 0 ? `postacim — ${n} okunmadı` : 'postacim');
+    // Discord davranışı: tepsideyken (pencere gizli) yeni mesaj → ses + OS bildirimi
+    if (n > prevUnread && win && !win.isVisible() && !quitting) notifyUnreadIncrease(n);
+    prevUnread = n;
   });
 
   // kapat → tepsiye gizle (Discord, tercihe bağlı; tepsi menüsünden kapatılır).
@@ -574,6 +628,12 @@ function createTray() {
           type: 'checkbox',
           checked: loadConfig().hideOnClose !== false,
           click: (mi) => saveConfig({ hideOnClose: mi.checked }),
+        },
+        {
+          label: 'Bildirim sesi (tepside)',
+          type: 'checkbox',
+          checked: loadConfig().notifySound !== false,
+          click: (mi) => saveConfig({ notifySound: mi.checked }),
         },
         {
           label: 'Sistemle başlat',
