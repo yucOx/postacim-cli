@@ -39,6 +39,10 @@ koddur (aynı web paketi, aynı libsodium zincirleri).
 - **Ekran paylaşımı** — `getDisplayMedia` yerel kaynak seçici ile çağrılır;
   paylaşım başlatılırken uygulamanın kendi penceresi açılır, ekranlar ve
   pencereler küçük resimle listelenir (tarayıcı sekmesi yerine).
+- **Yayın sesi (Linux)** — tarayıcıların Linux'ta veremediği sistem sesi:
+  Go Live diyaloğunda ses açıkken ana süreç varsayılan çıkışı izleyen bir
+  sanal mikrofon yükler (PipeWire/PulseWire, `pactl` gerekir), yayın bitince
+  kaldırır. Windows'ta ses Electron'un loopback'iyle gelir.
 - **Tek örnek kilidi** — ikinci başlatma yeni pencere açmaz, mevcut örneği
   öne getirir.
 - **Dış bağlantılar** — uygulama içindeki harici linkler sistem tarayıcısında
@@ -113,6 +117,8 @@ npm run dist
 ├── scripts/embed-web.sh  # pinned web bundle üretici (klon + build + manifest)
 ├── src/main.js       # ana süreç (Electron main)
 ├── src/picker.html   # ekran paylaşımı kaynak seçici sayfası
+├── src/system-audio.js  # Linux yayın sesi — sanal mikrofon köprüsü (pactl)
+├── test/            # node --test: sistem sesi köprüsü (sahte pactl)
 ├── src/preload.cjs   # yalnız kaynak seçici için IPC köprüsü
 ├── build/icon.png    # uygulama ikonu
 └── webapp/           # gömülü web paketi + manifest (web:embed üretir, git'e girmez)
@@ -120,9 +126,11 @@ npm run dist
 
 ## Bilinen sınırlar
 
-- Ekran paylaşımı sesi yalnız **Windows**'ta taşınır (loopback — tüm sistem
-  sesi paylaşılır); Linux/macOS'ta görüntü paylaşılır, sistem sesi
-  paylaşılamaz (Chromium'da Linux loopback implementasyonu yok).
+- Ekran paylaşımı sesi **Windows**'ta (Electron loopback) ve **Linux**'ta
+  (PipeWire/PulseAudio sanal mikrofonu) taşınır — ikisinde de **tüm sistem
+  sesi** paylaşılır: hoparlör kullanılıyorsa diğer katılımcıların sesi de
+  geri gider, kulaklık önerilir. Linux'ta `pactl` yoksa yayın sessiz devam
+  eder. macOS'ta sistem sesi paylaşılmaz.
 - **macOS paketi imzasız** — ilk açılışta Gatekeeper engeller; elle geçilir
   (uygulamaya Sağ tık → Aç veya Sistem Ayarları → Gizlilik ve Güvenlik).
 - **Windows paketi imzasız** — kurulumda SmartScreen uyarısı görünebilir

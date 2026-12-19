@@ -6,7 +6,8 @@
 //  - sunucu adresi yapılandırması (ilk açılışta sor, userData'ya kaydet)
 //  - http (LAN) dağıtımlarında secure-context muafiyeti → mikrofon/kamera/
 //    bildirim/pencere-içi-pencere tarayıcı kısıtı olmadan çalışır
-//  - ekran paylaşımı: getDisplayMedia için yerel kaynak seçimi
+//  - ekran paylaşımı: getDisplayMedia için yerel kaynak seçimi; Linux'ta
+//    sistem sesi varsayılan çıkışı izleyen sanal mikrofonla
 //  - tepsi: kapatınca tepsiye gizlenir; okunmamış sayacı rozet + ipucu
 //  - her sunucu kendi kalıcı partition'ında → oturum/E2EE anahtarları karışmaz
 //
@@ -18,7 +19,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import { spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createSystemAudio } from './system-audio.js';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -258,13 +260,35 @@ function notifyUnreadIncrease(n) {
   }
 }
 
+// ---------- Linux yayın sesi ----------
+// Electron'da sistem sesi (loopback) yalnız Windows/macOS'ta. Linux'ta ana
+// süreç varsayılan çıkışı izleyen bir sanal mikrofon yükler; web uygulaması
+// onu sıradan mikrofon gibi görüp ScreenShareAudio olarak yayınlar (bkz.
+// system-audio.js). pactl yoksa her çağrı null döner → yayın sessiz devam eder.
+const systemAudio =
+  process.platform === 'linux'
+    ? createSystemAudio(
+        (args) =>
+          new Promise((resolve) => {
+            execFile('pactl', args, { timeout: 3000 }, (err, out) => resolve(err ? null : out));
+          }),
+        (args) => {
+          try {
+            return execFileSync('pactl', args, { timeout: 3000, encoding: 'utf8' });
+          } catch {
+            return null;
+          }
+        },
+      )
+    : null;
+
 // ---------- ekran paylaşımı kaynak seçici ----------
 
 let pickerWin = null;
-/** bekleyen getDisplayMedia isteği: { callback, byId } — cevaplanınca biter */
+/** bekleyen getDisplayMedia isteği: { callback, byId, audio } — cevaplanınca biter */
 let pendingShare = null;
 
-function openSourcePicker(sources, callback) {
+function openSourcePicker(sources, callback, audio) {
   // yeni istek eskiyi iptal eder
   if (pickerWin) {
     try {
@@ -275,7 +299,7 @@ function openSourcePicker(sources, callback) {
     pickerWin = null;
   }
   const byId = new Map(sources.map((s) => [s.id, s]));
-  pendingShare = { callback, byId };
+  pendingShare = { callback, byId, audio };
 
   pickerWin = new BrowserWindow({
     width: 720,
@@ -313,15 +337,23 @@ function openSourcePicker(sources, callback) {
   void pickerWin.loadFile(path.join(__dirname, 'picker.html'));
 }
 
-function finishShare(source) {
-  if (!pendingShare) return;
-  const { callback } = pendingShare;
-  pendingShare = null;
+/** seçimi cevapla. Linux'ta ses istendiyse önce sistem sesi sanal mikrofonu
+ *  kurulur — yayın sesi o kaynaktan yakalanıyor, kurulum yayın başlamadan
+ *  bitmeli. Windows'ta ses Electron'un loopback'iyle track olarak gelir. */
+async function answerShare(source, callback, audio) {
   try {
+    if (source && audio && systemAudio) await systemAudio.start();
     callback(source ? { video: source, ...(process.platform === 'win32' ? { audio: 'loopback' } : {}) } : null);
   } catch {
     /* renderer gitti — yapacak bir şey yok */
   }
+}
+
+function finishShare(source) {
+  if (!pendingShare) return;
+  const { callback, audio } = pendingShare;
+  pendingShare = null;
+  void answerShare(source, callback, audio);
 }
 
 ipcMain.handle('postacim:pick-source', (_e, id) => {
@@ -461,6 +493,8 @@ async function bootstrap() {
 
   app.on('before-quit', () => {
     quitting = true;
+    // PipeWire modülü istemci kapansa da kalır — sanal mikrofun arkada iz bırakmasın
+    systemAudio?.stopSync();
   });
   app.on('window-all-closed', () => {
     // tepsiye gizlenme close handler'da; pencereler kapandıysa (tepsi yoksa) çık
@@ -531,8 +565,9 @@ function wireSession(ses, origin) {
 
   // ekran paylaşımı: kaynak seçici. Tek kaynak varsa seçiciyi boş yere
   // açmadan direkt ver; birden fazlaysa picker.html küçük resimli liste.
-  // Ekran sesi loopback yalnız Windows'ta (tüm sistem sesi).
-  ses.setDisplayMediaRequestHandler(async (_req, callback) => {
+  // Ekran sesi: Windows'ta loopback (tüm sistem sesi), Linux'ta web
+  // uygulamasının ses istemesi üzerine sanal mikrofon (answerShare).
+  ses.setDisplayMediaRequestHandler(async (req, callback) => {
     try {
       const sources = await desktopCapturer.getSources({
         types: ['screen', 'window'],
@@ -543,10 +578,10 @@ function wireSession(ses, origin) {
         return;
       }
       if (sources.length === 1) {
-        callback({ video: sources[0], ...(process.platform === 'win32' ? { audio: 'loopback' } : {}) });
+        await answerShare(sources[0], callback, req.audioRequested);
         return;
       }
-      openSourcePicker(sources, callback);
+      openSourcePicker(sources, callback, req.audioRequested);
     } catch {
       callback(null);
     }

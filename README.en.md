@@ -40,6 +40,11 @@ as in the browser (same web bundle, same libsodium chains).
 - **Screen sharing** — `getDisplayMedia` is served by the local source
   picker; screens and windows are listed with thumbnails (instead of a
   browser tab).
+- **Stream audio (Linux)** — the system audio browsers cannot deliver on
+  Linux: when sound is on in the Go Live dialog, the main process loads a
+  virtual microphone that follows the default output (PipeWire/PulseWire,
+  needs `pactl`) and removes it when the stream ends. On Windows audio
+  arrives through Electron's loopback.
 - **Single-instance lock** — a second launch opens no new window; it
   focuses the existing one.
 - **External links** — links inside the app open in the system browser.
@@ -112,6 +117,8 @@ and uploads the artifacts to a GitHub Release.
 ├── scripts/embed-web.sh  # pinned web bundle builder (clone + build + manifest)
 ├── src/main.js       # main process (Electron main)
 ├── src/picker.html   # screen-share source picker page
+├── src/system-audio.js  # Linux stream audio — virtual microphone bridge (pactl)
+├── test/            # node --test: system audio bridge (fake pactl)
 ├── src/preload.cjs   # IPC bridge for the source picker only
 ├── build/icon.png    # app icon
 └── webapp/           # embedded web bundle + manifest (built by web:embed; not in git)
@@ -119,9 +126,11 @@ and uploads the artifacts to a GitHub Release.
 
 ## Known limitations
 
-- Screen-share audio is carried on **Windows** only (loopback — the whole
-  system audio is shared); on Linux/macOS video is shared but system audio
-  is not (Chromium has no loopback implementation on Linux).
+- Screen-share audio is carried on **Windows** (Electron loopback) and on
+  **Linux** (PipeWire/PulseWire virtual microphone) — both share the
+  **whole system audio**: on speakers, other participants' voices are sent
+  back to them, so headphones are recommended. On Linux without `pactl`
+  the stream stays silent. macOS does not share system audio.
 - **The macOS package is unsigned** — Gatekeeper blocks first launch;
   bypass manually (right-click the app → Open, or System Settings →
   Privacy & Security).
