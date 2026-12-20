@@ -127,10 +127,12 @@ and uploads the artifacts to a GitHub Release.
 ## Known limitations
 
 - Screen-share audio is carried on **Windows** (Electron loopback) and on
-  **Linux** (PipeWire/PulseWire virtual microphone) — both share the
-  **whole system audio**: on speakers, other participants' voices are sent
-  back to them, so headphones are recommended. On Linux without `pactl`
-  the stream stays silent. macOS does not share system audio.
+  **Linux** (PipeWire/PulseAudio virtual microphone) — **all other system
+  audio** (games, music) is shared. On Linux the app's own call audio is
+  cancelled out of the stream (echo cancellation): participants no longer
+  hear themselves back. On Windows this cancellation is unverified —
+  headphones are recommended there. On Linux without `pactl` the stream
+  stays silent. macOS does not share system audio.
 - **The macOS package is unsigned** — Gatekeeper blocks first launch;
   bypass manually (right-click the app → Open, or System Settings →
   Privacy & Security).

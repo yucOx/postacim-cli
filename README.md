@@ -127,10 +127,12 @@ npm run dist
 ## Bilinen sınırlar
 
 - Ekran paylaşımı sesi **Windows**'ta (Electron loopback) ve **Linux**'ta
-  (PipeWire/PulseAudio sanal mikrofonu) taşınır — ikisinde de **tüm sistem
-  sesi** paylaşılır: hoparlör kullanılıyorsa diğer katılımcıların sesi de
-  geri gider, kulaklık önerilir. Linux'ta `pactl` yoksa yayın sessiz devam
-  eder. macOS'ta sistem sesi paylaşılmaz.
+  (PipeWire/PulseAudio sanal mikrofonu) taşınır — **diğer tüm sistem sesi**
+  (oyun, müzik) paylaşılır. Linux'ta uygulamanın kendi arama sesi yayından
+  çıkarılır (yankı engelleme): katılımcılar yayından kendi seslerini geri
+  duymaz. Windows'ta bu engelleme doğrulanmadı — orada kulaklık önerilir.
+  Linux'ta `pactl` yoksa yayın sessiz devam eder. macOS'ta sistem sesi
+  paylaşılmaz.
 - **macOS paketi imzasız** — ilk açılışta Gatekeeper engeller; elle geçilir
   (uygulamaya Sağ tık → Aç veya Sistem Ayarları → Gizlilik ve Güvenlik).
 - **Windows paketi imzasız** — kurulumda SmartScreen uyarısı görünebilir
