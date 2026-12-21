@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createSystemAudio } from './system-audio.js';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
@@ -213,41 +213,19 @@ let quitting = false;
 // son okunmamış sayacı — tepsideyken artınca Discord gibi ses + OS bildirimi
 let prevUnread = 0;
 
-// ---------- tepsi bildirim sesi (Discord mantığı) ----------
-// Pencere tepsiye gizliyken renderer'ın HTMLAudio sesi bazı Linux
-// kurulumlarında çıkmıyor. main tarafı page-title olayıyla okunmamış
-// sayacı zaten izliyor: sayaç artarken pencere gizliyse zili MAIN çalar
-// (paplay → PulseAudio/PipeWire; yoksa Electron shell.beep) ve OS
-// bildirimi basar. Tepsi menüsündeki "Bildirim sesi" anahtarıyla kapanır.
-function playNotifyChime() {
-  if (loadConfig().notifySound === false) return;
-  try {
-    const src = path.join(WEBAPP, 'sounds', 'msg.mp3');
-    if (fs.existsSync(src)) {
-      const tmp = path.join(app.getPath('temp'), `postacim-chime-${process.pid}.mp3`);
-      fs.copyFileSync(src, tmp);
-      const p = spawn('paplay', [tmp], { stdio: 'ignore' });
-      p.on('error', () => shell.beep());
-      p.on('exit', (code) => {
-        fs.rmSync(tmp, { force: true });
-        if (code !== 0) shell.beep();
-      });
-      return;
-    }
-  } catch {
-    // pinned bundle yok (dev klonu) — beep'e düş
-  }
-  shell.beep();
+// Renderer owns audio so category, channel and volume settings apply in the tray.
+function syncTraySound() {
+  win?.webContents.send('postacim:tray-sound', loadConfig().notifySound !== false);
 }
 
 function notifyUnreadIncrease(n) {
-  playNotifyChime();
   try {
     const note = new Notification('postacim', {
       body: `${n} okunmamış mesaj`,
       icon: ICON,
       // tek bayrak: aynı anda birikmişse öncekinin üstüne yaz
       toastId: 'postacim-unread',
+      silent: true,
     });
     note.on('click', () => {
       if (win) {
@@ -532,6 +510,7 @@ function createMainWindow() {
     },
   });
   win.removeMenu();
+  win.webContents.on('dom-ready', syncTraySound);
 
   win.once('ready-to-show', () => {
     if (win) win.show();
@@ -671,7 +650,10 @@ function createTray() {
           label: 'Bildirim sesi (tepside)',
           type: 'checkbox',
           checked: loadConfig().notifySound !== false,
-          click: (mi) => saveConfig({ notifySound: mi.checked }),
+          click: (mi) => {
+            saveConfig({ notifySound: mi.checked });
+            syncTraySound();
+          },
         },
         {
           label: 'Sistemle başlat',

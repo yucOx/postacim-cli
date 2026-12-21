@@ -9,3 +9,8 @@ contextBridge.exposeInMainWorld('postacim', {
   pick: (id) => ipcRenderer.invoke('postacim:pick-source', id),
   cancelShare: () => ipcRenderer.invoke('postacim:cancel-share'),
 });
+
+// One-way preference only. No new callable API in the page.
+ipcRenderer.on('postacim:tray-sound', (_event, enabled) => {
+  document.documentElement.dataset.traySound = enabled ? 'on' : 'off';
+});
