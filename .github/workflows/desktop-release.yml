@@ -4,6 +4,9 @@ on:
     tags: ['desktop-v*']
   workflow_dispatch:
 
+env:
+  POSTACIM_REF: v1.4.0
+
 permissions:
   contents: write
 
