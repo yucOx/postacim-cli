@@ -17,7 +17,7 @@ doğrudan `https://postacim.dev`'e bağlanır.
 Masaüstü kabuğu kripto işine karışmaz; E2EE tarayıcıdakiyle birebir aynı
 koddur (aynı web paketi, aynı libsodium zincirleri).
 
-![Masaüstü sohbeti](https://raw.githubusercontent.com/yucOx/postacim/v1.5.1/docs/screenshots/desktop-tr.png)
+![Masaüstü sohbeti](https://raw.githubusercontent.com/yucOx/postacim/v1.5.2/docs/screenshots/desktop-tr.png)
 
 [Nasıl çalışır?](https://postacim.dev/#/nasil-calisir) · [Son sürümü indir](https://github.com/yucOx/postacim-cli/releases/latest)
 

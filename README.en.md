@@ -17,7 +17,7 @@ for and cannot be entered — it connects directly to `https://postacim.dev`.
 The desktop shell does not touch the crypto; E2EE is the exact same code
 as in the browser (same web bundle, same libsodium chains).
 
-![Desktop chat](https://raw.githubusercontent.com/yucOx/postacim/v1.5.1/docs/screenshots/desktop.png)
+![Desktop chat](https://raw.githubusercontent.com/yucOx/postacim/v1.5.2/docs/screenshots/desktop.png)
 
 [How it works](https://postacim.dev/#/nasil-calisir) · [Download the latest release](https://github.com/yucOx/postacim-cli/releases/latest)
 
