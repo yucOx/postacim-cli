@@ -30,9 +30,14 @@ trap 'rm -rf "$SRC"' EXIT
 echo "[web:embed] klon: $GIT_URL @ $POSTACIM_REF"
 git clone --depth 1 --branch "$POSTACIM_REF" "$GIT_URL" "$SRC"
 
-# web/ pnpm kilidiyle gelir (package-lock yok) → kurulum pnpm ile
+# Güncel sürümlerde CI ile aynı npm workspace kilidini kullan.
 echo "[web:embed] kurulum + build"
-(cd "$SRC/web" && npx --yes pnpm install --frozen-lockfile && npx --yes pnpm run build)
+if [[ -f "$SRC/package-lock.json" ]]; then
+  (cd "$SRC" && npm ci -w web && npm -w web run build)
+else
+  # Eski pnpm etiketleri.
+  (cd "$SRC/web" && npx --yes pnpm install --frozen-lockfile && npx --yes pnpm run build)
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 rm -rf "$ROOT/webapp"

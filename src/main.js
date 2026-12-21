@@ -302,8 +302,10 @@ function openSourcePicker(sources, callback, audio) {
   pendingShare = { callback, byId, audio };
 
   pickerWin = new BrowserWindow({
-    width: 720,
-    height: 560,
+    width: 800,
+    height: 600,
+    minWidth: 420,
+    minHeight: 420,
     show: false,
     backgroundColor: '#0b0e13',
     autoHideMenuBar: true,
@@ -332,6 +334,7 @@ function openSourcePicker(sources, callback, audio) {
         kind: s.id.startsWith('screen:') ? 'screen' : 'window',
         thumb: s.thumbnail.toDataURL(),
       })),
+      !!audio,
     );
   });
   void pickerWin.loadFile(path.join(__dirname, 'picker.html'));
@@ -343,7 +346,7 @@ function openSourcePicker(sources, callback, audio) {
 async function answerShare(source, callback, audio) {
   try {
     if (source && audio && systemAudio) await systemAudio.start();
-    callback(source ? { video: source, ...(process.platform === 'win32' ? { audio: 'loopback' } : {}) } : null);
+    callback(source ? { video: source, ...(process.platform === 'win32' && audio ? { audio: 'loopback' } : {}) } : null);
   } catch {
     /* renderer gitti — yapacak bir şey yok */
   }
@@ -563,8 +566,7 @@ function wireSession(ses, origin) {
     }
   });
 
-  // ekran paylaşımı: kaynak seçici. Tek kaynak varsa seçiciyi boş yere
-  // açmadan direkt ver; birden fazlaysa picker.html küçük resimli liste.
+  // Tek bir ekran olsa bile paylaşmadan önce kaynağı önizlet ve onay iste.
   // Ekran sesi: Windows'ta loopback (tüm sistem sesi), Linux'ta web
   // uygulamasının ses istemesi üzerine sanal mikrofon (answerShare).
   ses.setDisplayMediaRequestHandler(async (req, callback) => {
@@ -575,10 +577,6 @@ function wireSession(ses, origin) {
       });
       if (!sources.length) {
         callback(null);
-        return;
-      }
-      if (sources.length === 1) {
-        await answerShare(sources[0], callback, req.audioRequested);
         return;
       }
       openSourcePicker(sources, callback, req.audioRequested);
