@@ -1,8 +1,11 @@
 {
   "name": "postacim-cli",
   "productName": "postacim",
-  "version": "0.7.2",
-  "author": { "name": "yucOx", "email": "yucOx@users.noreply.github.com" },
+  "version": "0.7.3",
+  "author": {
+    "name": "yucOx",
+    "email": "yucOx@users.noreply.github.com"
+  },
   "homepage": "https://github.com/yucOx/postacim-cli",
   "desktopName": "postacim.desktop",
   "private": true,
