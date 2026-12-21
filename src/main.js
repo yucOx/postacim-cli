@@ -13,7 +13,8 @@
 //
 // Discord ile aynı tercih: Electron + sabit Chromium. Tauri/WebKitGTK
 // yolunda WebRTC (LiveKit) güvenilir değil.
-import { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, ipcMain, nativeImage, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
+import { fitWindow } from './window-bounds.js';
 import updaterPkg from 'electron-updater';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -508,16 +509,14 @@ async function bootstrap() {
 // ---------- ana pencere ----------
 
 function createMainWindow() {
-  const bounds = initialConfig.bounds ?? { width: 1280, height: 800 };
+  const saved = initialConfig.bounds;
+  const display = saved && [saved.x, saved.y, saved.width, saved.height].every(Number.isInteger)
+    ? screen.getDisplayMatching(saved)
+    : screen.getPrimaryDisplay();
   const origin = originOf(serverUrl); // izin/dış bağlantı denetimlerinde
 
   win = new BrowserWindow({
-    width: bounds.width,
-    height: bounds.height,
-    x: bounds.x,
-    y: bounds.y,
-    minWidth: 960,
-    minHeight: 600,
+    ...fitWindow(saved, display.workArea),
     show: false,
     backgroundColor: '#0b0e13', // ilk boyama öncesi beyaz flaş olmasın
     autoHideMenuBar: true,
@@ -536,10 +535,16 @@ function createMainWindow() {
 
   win.once('ready-to-show', () => {
     if (win) win.show();
-    smokeDone();
   });
-  // smoke modunda sunucuya ulaşılamasa bile (did-fail-load) ilerle
-  win.webContents.on('did-fail-load', () => smokeDone());
+  if (SMOKE) {
+    win.webContents.once('did-finish-load', smokeDone);
+    win.webContents.on('did-fail-load', (_event, code, _message, _url, mainFrame) => {
+      if (mainFrame) {
+        console.error('[smoke] load failed', code);
+        app.exit(1);
+      }
+    });
+  }
   void win.loadURL(serverUrl);
 
   wireSession(win.webContents.session, origin);
@@ -708,8 +713,8 @@ if (SMOKE) {
   // güvence: herhangi bir takılmada 8 sn içinde kesin çık
   setTimeout(() => {
     if (!smokeReported) {
-      console.log('[smoke] timeout');
-      app.quit();
+      console.error('[smoke] timeout');
+      app.exit(1);
     }
   }, 8000);
 }
