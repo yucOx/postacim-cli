@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 env:
-  POSTACIM_REF: v1.5.2
+  POSTACIM_REF: v1.6.0
 
 permissions:
   contents: write
