@@ -14,6 +14,7 @@
 // Discord ile aynı tercih: Electron + sabit Chromium. Tauri/WebKitGTK
 // yolunda WebRTC (LiveKit) güvenilir değil.
 import { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
+import { configureCameraBackend } from './camera-backend.js';
 import { fitWindow } from './window-bounds.js';
 import updaterPkg from 'electron-updater';
 import crypto from 'node:crypto';
@@ -79,6 +80,7 @@ function originOf(serverUrl) {
 // Sunucu adresi tek kaynaktan gelir (PROD_SERVER) — harici giriş yolu yok.
 // Secure-context muafiyeti switch'i app ready'den ÖNCE yazılmalı → senkron.
 const initialConfig = loadConfig();
+configureCameraBackend(app.commandLine, process.platform, initialConfig.pipeWireCamera);
 const serverUrl = normalizeServer(PROD_SERVER);
 
 // LAN http dağıtımı: Chromium bu kaynağı güvenli sayar → getUserMedia,
@@ -123,6 +125,7 @@ const PINNED_CSP =
 /** dist içinde çıkan uzantılar → content-type (net.fetch yerine kendimiz
  *  sarmaladığımız için manuel; bilinmeyen uzantı octet-stream düşer) */
 const PINNED_MIME = {
+  '.wasm': 'application/wasm',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -655,6 +658,22 @@ function createTray() {
             syncTraySound();
           },
         },
+        ...(process.platform === 'linux' ? [{
+          label: 'Kamerayı PipeWire ile kullan (deneysel)',
+          type: 'checkbox',
+          checked: loadConfig().pipeWireCamera === true,
+          click: (mi) => {
+            saveConfig({ pipeWireCamera: mi.checked });
+            void dialog.showMessageBox({
+              type: 'info',
+              title: 'Kamera ayarı kaydedildi',
+              message: 'Ayar bir sonraki açılışta uygulanacak.',
+              detail: 'Araman bitince tepsiden Çıkış’ı seçip postacim’i yeniden aç.' +
+                (mi.checked ? '\n\nOrtak kullanım için OBS veya Brave’de de aynı PipeWire kamera kaynağını seç. Doğrudan kullanılan bir kameranın kilidi açılamaz.' : ''),
+              buttons: ['Tamam'],
+            });
+          },
+        }] : []),
         {
           label: 'Sistemle başlat',
           type: 'checkbox',

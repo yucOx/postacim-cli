@@ -53,6 +53,22 @@ as in the browser (same web bundle, same libsodium chains).
   focuses the existing one.
 - **External links** — links inside the app open in the system browser.
 
+## Using one camera with OBS or Brave on Linux
+
+1. Enable **Kamerayı PipeWire ile kullan (deneysel)** in the tray.
+   Choose **Çıkış** to quit and reopen postacim. Without a tray, launch
+   with `--postacim-pipewire-camera` for one session.
+2. Use the same PipeWire camera source in OBS or Brave. Review any desktop
+   portal permission prompt. Reselect the camera in postacim’s device
+   settings and try its preview.
+
+This requires a camera portal and a shareable PipeWire source. If another
+app holds the V4L2 device exclusively, release it in that app first.
+Some OBS virtual camera drivers permit only one reader. In that case,
+open a windowed projector in OBS and share that window without audio
+using screen sharing in postacim. If devices disappear, turn the tray
+option off and restart the app.
+
 ## Developer setup
 
 ```bash

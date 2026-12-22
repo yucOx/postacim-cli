@@ -52,6 +52,22 @@ koddur (aynı web paketi, aynı libsodium zincirleri).
 - **Dış bağlantılar** — uygulama içindeki harici linkler sistem tarayıcısında
   açılır.
 
+## Linux’ta OBS veya Brave ile aynı kamerayı kullanma
+
+1. Tepsiden **Kamerayı PipeWire ile kullan (deneysel)** seçeneğini aç.
+   **Çıkış** ile uygulamayı kapatıp yeniden başlat. Tepsi yoksa tek
+   oturumluk deneme için uygulamayı `--postacim-pipewire-camera` ile başlat.
+2. OBS veya Brave’de de aynı kamerayı PipeWire üzerinden aç. Masaüstü
+   kamera izin penceresi gösterirse seçimini kontrol et. postacim’in
+   cihaz ayarlarında kamerayı yeniden seçip önizlemeyi dene.
+
+Kamera portalı ve paylaşıma uygun bir PipeWire kaynağı gerekir. Başka
+bir uygulama kamerayı doğrudan V4L2 üzerinden kilitlediyse önce o uygulamada
+kamerayı serbest bırak. OBS sanal kamera sürücüsü tek okuyucuya izin
+veriyorsa ikinci okuyucu desteklenmeyebilir. Bu durumda OBS’de pencereli
+projektör açıp postacim’de o pencereyi sessiz ekran paylaşımıyla göster.
+Kamera görünmezse seçeneği kapatıp uygulamayı yeniden başlat.
+
 ## Geliştirici kurulumu
 
 ```bash
