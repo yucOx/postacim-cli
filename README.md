@@ -82,6 +82,13 @@ Pencere konumu gibi tercihler `~/.config/postacim/config.json` içinde
 tutulur (paketlenmiş uygulamada `productName` dizindir; geliştirme modunda
 `postacim-cli`).
 
+## Güncelleme ve geri alma
+
+Linux AppImage güncellemeleri kullanıcı önbelleğinde önceki `.AppImage` dosyasını
+tutar. Sorunlu bir güncellemede uygulamayı kapatıp önbellekteki önceki dosyayı
+elle çalıştırabilirsiniz. Ayrıntılı not için [`docs/update-rollback.md`](docs/update-rollback.md)
+dosyasına bakın.
+
 ## Sabitlenmiş web paketi (pinned web bundle)
 
 Masaüstü uygulaması postacim.dev'in **sayfa varlıklarını** (index.html,

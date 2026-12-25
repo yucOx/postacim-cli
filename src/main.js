@@ -23,6 +23,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { execFile, execFileSync } from 'node:child_process';
 import { createSystemAudio } from './system-audio.js';
+import { rejectUpdate } from './updateGuard.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -82,6 +83,14 @@ function originOf(serverUrl) {
 const initialConfig = loadConfig();
 configureCameraBackend(app.commandLine, process.platform, initialConfig.pipeWireCamera);
 const serverUrl = normalizeServer(PROD_SERVER);
+const onionEndpoint = Boolean(serverUrl && new URL(serverUrl).hostname.toLowerCase().endsWith('.onion'));
+
+// Sunucu ayarı bu sürümde kullanıcı arayüzünden değiştirilmiyor. Geliştirici
+// sabiti bir onion adresine çevirdiyse, Tor gereksinimi başlangıç günlüğünde
+// görünür olsun. normalizeServer zaten http(s) .onion origin'lerini kabul eder.
+if (onionEndpoint) {
+  console.info(`[server] Tor onion endpoint etkin: ${serverUrl} (Tor çalışıyor olmalı)`);
+}
 
 // LAN http dağıtımı: Chromium bu kaynağı güvenli sayar → getUserMedia,
 // Notification, Document PiP açılır. Muafiyet yalnız kendi sunucu kaynağına.
@@ -390,15 +399,37 @@ ipcMain.handle('postacim:cancel-share', (event) => {
 let autoUpdater = null;
 /** elle denetim mi → sonucu (güncel/yeni/hata) diyalogla söyle */
 let manualCheck = false;
+// Bilinen güvenli taban. Acil bir güvenlik geri çekmesinde paketlenmiş değeri
+// değiştirmeden çalışma zamanı override'ı da kullanılabilir.
+const DEFAULT_MINIMUM_ACCEPTED_VERSION = '0.12.1';
 
 function wireUpdater() {
   if (!app.isPackaged) return;
   autoUpdater = updaterPkg.autoUpdater;
-  autoUpdater.autoDownload = true;
+  const configuredUpdateUrl = process.env.POSTACIM_UPDATE_URL?.trim() ||
+    'https://github.com/yucOx/postacim-cli/releases/latest/download';
+  let updateUrl = configuredUpdateUrl;
+  try {
+    const parsedUpdateUrl = new URL(configuredUpdateUrl);
+    if (!['http:', 'https:'].includes(parsedUpdateUrl.protocol)) throw new Error('HTTP(S) gerekli');
+  } catch (error) {
+    console.warn(`[updater] geçersiz POSTACIM_UPDATE_URL, varsayılan kullanılacak: ${error.message}`);
+    updateUrl = 'https://github.com/yucOx/postacim-cli/releases/latest/download';
+  }
+  // Generic provider works with any static artifact host. The environment
+  // override keeps staging and self-hosted update endpoints configurable.
+  autoUpdater.setFeedURL({ provider: 'generic', url: updateUrl });
+  autoUpdater.autoDownload = false;
+  autoUpdater.allowDowngrade = false;
+  const minimumAccepted = process.env.POSTACIM_MINIMUM_ACCEPTED_VERSION?.trim() || DEFAULT_MINIMUM_ACCEPTED_VERSION;
 
   const say = (type, message, detail) => {
     void dialog.showMessageBox(win ?? null, { type, message, detail, buttons: ['Tamam'] });
   };
+  if (rejectUpdate({ currentVersion: app.getVersion(), candidateVersion: app.getVersion(), minimumAccepted }) === 'current-below-minimum') {
+    console.warn(`[updater] mevcut sürüm minimum kabul edilen sürümün altında: ${app.getVersion()} < ${minimumAccepted}`);
+    say('warning', 'Sürüm güncellemesi gerekli', `Bu sürüm (${app.getVersion()}) artık kabul edilmiyor. Minimum sürüm ${minimumAccepted}.`);
+  }
 
   autoUpdater.on('error', (err) => {
     if (manualCheck) {
@@ -408,10 +439,28 @@ function wireUpdater() {
     /* otomatik denetimde (ağ yok / releases yok) sessiz kal */
   });
   autoUpdater.on('update-available', (info) => {
+    const rejection = rejectUpdate({
+      currentVersion: app.getVersion(),
+      candidateVersion: info.version,
+      minimumAccepted,
+    });
+    if (rejection) {
+      console.warn(`[updater] sürüm reddedildi (${rejection}): ${info.version}`);
+      if (manualCheck) {
+        manualCheck = false;
+        say('warning', 'Güncelleme reddedildi', `Sürüm ${info.version} güvenlik politikasıyla kabul edilmedi (${rejection}).`);
+      }
+      return;
+    }
     if (manualCheck) {
-      manualCheck = false;
       say('info', `Yeni sürüm: ${info.version}`, 'Arka planda indiriliyor — tamamlanınca yeniden başlatma sorulacak.');
     }
+    void autoUpdater.downloadUpdate().catch((err) => {
+      console.error('[updater] indirme başarısız:', err);
+      const wasManual = manualCheck;
+      manualCheck = false;
+      if (wasManual) say('error', 'Güncelleme indirilemedi', String(err?.message ?? err));
+    });
   });
   autoUpdater.on('update-not-available', () => {
     if (manualCheck) {
@@ -424,6 +473,15 @@ function wireUpdater() {
     if (tray) tray.setToolTip(`postacim — güncelleme indiriliyor ${Math.floor(p.percent)}%`);
   });
   autoUpdater.on('update-downloaded', async (info) => {
+    const rejection = rejectUpdate({
+      currentVersion: app.getVersion(),
+      candidateVersion: info.version,
+      minimumAccepted,
+    });
+    if (rejection) {
+      console.warn(`[updater] indirilen sürüm kurulmadan reddedildi (${rejection}): ${info.version}`);
+      return;
+    }
     if (tray) tray.setToolTip('postacim');
     const r = await dialog.showMessageBox(win ?? null, {
       type: 'info',

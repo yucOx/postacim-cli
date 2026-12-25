@@ -1,7 +1,7 @@
 {
   "name": "postacim-cli",
   "productName": "postacim",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "author": {
     "name": "yucOx",
     "email": "yucOx@users.noreply.github.com"
@@ -25,7 +25,7 @@
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.8.9"
   },
   "build": {
     "appId": "im.postacim.desktop",
@@ -57,9 +57,8 @@
       ]
     },
     "publish": {
-      "provider": "github",
-      "owner": "yucOx",
-      "repo": "postacim-cli"
+      "provider": "generic",
+      "url": "https://github.com/yucOx/postacim-cli/releases/latest/download"
     },
     "win": {
       "target": [
