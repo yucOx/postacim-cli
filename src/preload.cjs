@@ -5,7 +5,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('postacim', {
-  onSources: (cb) => ipcRenderer.on('postacim:sources', (_e, list, audio) => cb(list, audio)),
+  onSources: (cb) => {
+    const listener = (_e, list, audio) => cb(list, audio);
+    ipcRenderer.on('postacim:sources', listener);
+    return () => ipcRenderer.removeListener('postacim:sources', listener);
+  },
   pick: (id) => ipcRenderer.invoke('postacim:pick-source', id),
   cancelShare: () => ipcRenderer.invoke('postacim:cancel-share'),
 });

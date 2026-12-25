@@ -101,10 +101,29 @@ const PARTITION = `persist:${originOf(serverUrl).replace(/[^a-z0-9]+/gi, '-').to
 // değiştirilmiş JS basamaz. Manifest'te olmayan varlık 403; disk üstünde
 // değişmiş dosya sha256 uyuşmazlığından 500. webapp/ yoksa (build
 // edilmemiş dev klonu) kesme kurulmaz, yükleme eskisi gibi sunucudan.
-const WEBAPP = path.join(__dirname, '..', 'webapp');
-const MANIFEST = fs.existsSync(path.join(WEBAPP, 'manifest.json'))
-  ? JSON.parse(fs.readFileSync(path.join(WEBAPP, 'manifest.json'), 'utf8'))
-  : null;
+const WEBAPP = path.resolve(path.join(__dirname, '..', 'webapp'));
+const DEV_REMOTE = process.argv.includes('--dev-remote') || process.env.POSTACIM_DEV_REMOTE === '1';
+
+function loadPinnedManifest() {
+  const file = path.join(WEBAPP, 'manifest.json');
+  try {
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!manifest || !Array.isArray(manifest.files) || manifest.files.length === 0) {
+      throw new Error('manifest.files eksik veya boş');
+    }
+    for (const entry of manifest.files) {
+      if (!entry || typeof entry.path !== 'string' || !/^\/[A-Za-z0-9._/-]+$/.test(entry.path) ||
+          typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256)) {
+        throw new Error('manifest girdisi geçersiz');
+      }
+    }
+    return { manifest, error: null };
+  } catch (error) {
+    return { manifest: null, error };
+  }
+}
+
+const { manifest: MANIFEST, error: MANIFEST_ERROR } = loadPinnedManifest();
 /** veri/sinyal yolları — bunlar gerçek ağa iner */
 const PINNED_PASS = ['/api', '/ws', '/livekit'];
 /** index.html'e eklenen CSP — web'in nginx conf'undaki politikanın masaüstü
@@ -149,7 +168,12 @@ const PINNED_MIME = {
 /** paket dosyasını sha256 ile doğrulayıp döndür — dosyalar küçük, her
  *  istekte hash'lemek kabul. Disk değişmişse 500 + log. */
 function servePinnedFile(entry) {
-  const file = path.join(WEBAPP, entry.path.slice(1));
+  const file = path.resolve(WEBAPP, `.${entry.path}`);
+  const webappPrefix = `${WEBAPP}${path.sep}`;
+  if (file !== WEBAPP && !file.startsWith(webappPrefix)) {
+    console.error(`[pinned] yol webapp dışına çıkıyor: ${entry.path}`);
+    return new Response('pinned yolu geçersiz', { status: 403 });
+  }
   let buf;
   try {
     buf = fs.readFileSync(file);
@@ -298,6 +322,8 @@ function openSourcePicker(sources, callback, audio) {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
   });
   pickerWin.removeMenu();
@@ -341,14 +367,16 @@ function finishShare(source) {
   void answerShare(source, callback, audio);
 }
 
-ipcMain.handle('postacim:pick-source', (_e, id) => {
+ipcMain.handle('postacim:pick-source', (event, id) => {
+  if (!pickerWin || event.sender !== pickerWin.webContents) return false;
   const src = pendingShare?.byId.get(id) ?? null;
   finishShare(src);
   if (pickerWin) pickerWin.close();
   return !!src;
 });
 
-ipcMain.handle('postacim:cancel-share', () => {
+ipcMain.handle('postacim:cancel-share', (event) => {
+  if (!pickerWin || event.sender !== pickerWin.webContents) return false;
   finishShare(null);
   if (pickerWin) pickerWin.close();
   return true;
@@ -456,11 +484,21 @@ async function bootstrap() {
   await app.whenReady();
 
   // pinned mod: https kesmesi pencere açılmadan ÖNCE oturuma kurulur.
-  // webapp/ yoksa kesme yok — dev klonunda yükleme eskisi gibi sunucudan.
+  // Uzak geliştirme açıkça istenmedikçe paket eksikliği fail-closed'dur.
+  if (!MANIFEST && !DEV_REMOTE) {
+    await dialog.showMessageBox({
+      type: 'error',
+      message: 'pinned bundle yok',
+      detail: `webapp/manifest.json yüklenemedi veya doğrulanamadı: ${MANIFEST_ERROR?.message ?? 'bilinmeyen hata'}`,
+      buttons: ['Tamam'],
+    });
+    app.quit();
+    return;
+  }
   if (MANIFEST) {
     wirePinnedWeb(session.fromPartition(PARTITION));
   } else {
-    console.warn('[pinned] webapp/ yok — pinned mod kapalı (npm run web:embed)');
+    console.warn('[pinned] uzak geliştirme modu açık (--dev-remote veya POSTACIM_DEV_REMOTE=1)');
   }
 
   if (!serverUrl) {
@@ -509,6 +547,8 @@ function createMainWindow() {
       partition: PARTITION,
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
       spellcheck: false,
     },
   });
@@ -577,7 +617,10 @@ function wireSession(ses, origin) {
   if (wc) {
     wc.setWindowOpenHandler(({ url: target }) => {
       try {
-        if (new URL(target).origin !== origin) void shell.openExternal(target);
+        const parsed = new URL(target);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          if (parsed.origin !== origin) void shell.openExternal(parsed.toString());
+        }
       } catch {
         /* hatalı hedef — yoksay */
       }
@@ -585,9 +628,10 @@ function wireSession(ses, origin) {
     });
     wc.on('will-navigate', (e, target) => {
       try {
-        if (new URL(target).origin !== origin) {
+        const parsed = new URL(target);
+        if (parsed.origin !== origin || !['http:', 'https:'].includes(parsed.protocol)) {
           e.preventDefault();
-          void shell.openExternal(target);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') void shell.openExternal(parsed.toString());
         }
       } catch {
         e.preventDefault();
