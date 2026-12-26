@@ -35,8 +35,12 @@ const SMOKE = process.argv.includes('--smoke');
 const PROD_SERVER = 'https://postacim.dev';
 
 // smoke test gerçek kullanıcı yapılandırmasını kirletmesin — config okumadan ÖNCE
-if (SMOKE) {
-  app.setPath('userData', path.join(app.getPath('temp'), 'postacim-smoke'));
+// --smoke-user=<ad> ile E2E iki instance'ı (alice/bob gibi) ayrı profile çalıştırır
+const smokeUser = (process.argv.find((a) => a.startsWith('--smoke-user=')) || '').split('=')[1];
+// --smoke-user tek başına da izole profil sağlar (--smoke'un quit davranışı olmadan):
+// E2E iki instance'ı (alice/bob) aynı gerçek userData'ya yazmasın diye.
+if (SMOKE || smokeUser) {
+  app.setPath('userData', path.join(app.getPath('temp'), smokeUser ? `postacim-smoke-${smokeUser}` : 'postacim-smoke'));
 }
 
 // ---------- yapılandırma ----------
