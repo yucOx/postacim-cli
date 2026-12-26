@@ -146,7 +146,7 @@ const PINNED_CSP =
   "img-src 'self' data: blob:; " +
   "media-src 'self' blob:; " +
   "worker-src 'self' blob:; " +
-  "connect-src 'self' wss: https://postacim.dev https://challenges.cloudflare.com; " +
+  "connect-src 'self' wss: https://postacim.dev https://challenges.cloudflare.com https://raw.githubusercontent.com; " +
   "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; " +
   "require-trusted-types-for 'script'; trusted-types e2ee-worker";
