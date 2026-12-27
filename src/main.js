@@ -380,6 +380,10 @@ function finishShare(source) {
   void answerShare(source, callback, audio);
 }
 
+ipcMain.on('postacim:version', (event) => {
+  event.returnValue = app.getVersion();
+});
+
 ipcMain.handle('postacim:pick-source', (event, id) => {
   if (!pickerWin || event.sender !== pickerWin.webContents) return false;
   const src = pendingShare?.byId.get(id) ?? null;

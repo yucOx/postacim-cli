@@ -5,6 +5,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('postacim', {
+  version: ipcRenderer.sendSync('postacim:version'),
   onSources: (cb) => {
     const listener = (_e, list, audio) => cb(list, audio);
     ipcRenderer.on('postacim:sources', listener);
