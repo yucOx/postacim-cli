@@ -9,17 +9,27 @@ const shot = (name) => `/tmp/desktop-e2e-${name}.png`;
 const results = [];
 const record = (step, ok, extra = '') => { results.push({ step, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} — ${step}${extra ? ' | ' + extra : ''}`); };
 
+const RUN = String(Math.floor(Date.now() / 60000)); // her koşuma taze profil
+const reauthIfNeeded = async (page) => {
+  if (/RE-AUTH/i.test(await page.textContent('body'))) {
+    await page.locator('input[type="password"]:visible').first().fill(PASS);
+    await page.getByRole('button').filter({ hasText: /confirm|continue|verify|log|re-|log in/i }).first().click({ timeout: 15000 });
+    await page.getByRole('button', { name: /log out/i }).waitFor({ timeout: 60000 });
+    await page.waitForTimeout(1500);
+  }
+};
+
 const launch = async (user) => _electron.launch({
   executablePath: CLI + '/node_modules/electron/dist/electron',
-  args: ['.', '--smoke-user=' + user, '--no-sandbox'],
+  args: ['.', '--smoke-user=' + user + '-' + RUN, '--no-sandbox'],
   cwd: CLI,
   timeout: 60000,
 });
 
 async function register(page, tag) {
-  await page.waitForTimeout(2500);
-  // register'a geç
+  // login ekranını bekle (yavaş ilk boot) sonra register'a geç
   const regBtn = page.getByRole('button').filter({ hasText: /register|hesap/i }).first();
+  await regBtn.waitFor({ timeout: 45000 });
   await regBtn.click({ timeout: 20000 });
   await page.waitForTimeout(800);
   const nick = 'smoke' + Math.random().toString(36).slice(2, 8);
@@ -45,12 +55,39 @@ async function register(page, tag) {
   await page.getByRole('button').filter({ hasText: /correct — create/i }).first().click();
   await page.waitForTimeout(2000);
   const startBtn = page.getByRole('button').filter({ hasText: /^start/i });
-  if (await startBtn.count()) { await startBtn.first().click(); }
-  await page.waitForTimeout(6000);
+  if (!(await startBtn.count())) {
+    // quiz başarısız → reset akışı ve bir kez daha dene
+    console.log('  quiz sonrası start yok — kayıt tekrar deneniyor');
+    throw new Error('saved fazına geçilemedi: ' + (await page.textContent('body')).replace(/\s+/g, ' ').slice(0, 160));
+  }
+  await startBtn.first().click();
+  // app'e girdiğini doğrula: argon2 türetme xvfb'de yavaş — 120s cömert bekle
+  let logged = false;
+  for (let i = 0; i < 30 && !logged; i++) {
+    try {
+      await page.getByRole('button', { name: /log out/i }).waitFor({ timeout: 10000 });
+      logged = true;
+    } catch {
+      const b = (await page.textContent('body')).replace(/\s+/g, ' ').slice(0, 120);
+      console.log('  bekleniyor…', i, '|', b);
+    }
+  }
+  if (logged) {
+    // taze profilde "What's new" onboarding modalı çıkar — kapat
+    const gotIt = page.getByRole('button', { name: /got it/i }).first();
+    if (await gotIt.count()) { await gotIt.click({ timeout: 8000 }).catch(() => {}); await page.waitForTimeout(800); }
+  }
+  if (!logged) {
+    await page.screenshot({ path: '/tmp/desktop-e2e-login-fail.png' });
+    const full = (await page.textContent('body')).replace(/\s+/g, ' ');
+    const err = full.match(/(geçersiz|hat[aı]|failed|error|başarısız|Turnstile|kayıt)[^.]{0,120}/i);
+    throw new Error('login tamamlanamadı | kelime listesi: ' + words.join(',') + ' | pozisyonlar: ' + positions + ' | hata: ' + (err ? err[0] : full.slice(0, 400)));
+  }
   if (/RE-AUTH/i.test(await page.textContent('body'))) {
     await page.locator('input[type="password"]:visible').first().fill(PASS);
     await page.getByRole('button').filter({ hasText: /confirm|continue|verify|log|re-/i }).first().click();
     await page.waitForTimeout(7000);
+    await page.getByRole('button', { name: /log out/i }).waitFor({ timeout: 30000 });
   }
   return nick;
 }
@@ -82,15 +119,10 @@ const dataUrl = await winB.evaluate(() => {
 });
 // JPEG'i dosyaya yazmak yerine filechooser'a buffer: setInputFiles payload
 const b64 = dataUrl.split(',')[1];
-await winB.evaluate(async (b) => {
-  const blob = await (await fetch('data:image/jpeg;base64,' + b)).blob();
-  const fd = new FormData();
-  window.__avatarFile = new File([blob], 'avatar.jpg', { type: 'image/jpeg' });
-}, b64);
 // Settings UI'siyle: settings → edit profile → input[type=file]
-await winB.getByRole('button').filter({ hasText: /settings/i }).first().click({ timeout: 15000 }).catch(() => {});
+await winB.getByRole('button', { name: /settings/i }).first().click({ timeout: 15000 });
 await winB.waitForTimeout(1000);
-await winB.getByRole('button').filter({ hasText: /edit profile/i }).first().click({ timeout: 15000 }).catch(() => {});
+await winB.getByRole('button', { name: /edit profile/i }).first().click({ timeout: 15000 });
 await winB.waitForTimeout(1200);
 const fileInput = winB.locator('input[type="file"]').first();
 await fileInput.setInputFiles([{ name: 'avatar.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') }]);
@@ -101,6 +133,7 @@ record('bob avatar upload', true);
 await winB.screenshot({ path: shot('bob-avatar') });
 
 // ---- arkadaşlık: alice → request; bob kabul (API, kendi oturumuyla) ----
+// arkadaşlık: API ile deterministik — gönder → poll → kabul → poll
 await winA.evaluate(async (nick) => {
   const r = await fetch('https://postacim.dev/api/friends/requests', {
     method: 'POST', credentials: 'include',
@@ -109,33 +142,78 @@ await winA.evaluate(async (nick) => {
   });
   if (!r.ok && r.status !== 409) throw new Error('istek başarısız ' + r.status);
 }, nickB);
-await winB.evaluate(async () => {
+let accepted = false;
+for (let i = 0; i < 10 && !accepted; i++) {
+  accepted = await winB.evaluate(async (aN) => {
+    try {
+      const r = await fetch('https://postacim.dev/api/friends', { credentials: 'include' });
+      const d = await r.json();
+      const inc = (d.incoming || []).find((x) => x.nick === aN);
+      if (!inc) return false;
+      const a = await fetch('https://postacim.dev/api/friends/requests/' + inc.id + '/accept', { method: 'POST', credentials: 'include' });
+      return a.ok;
+    } catch { return false; }
+  }, nickA);
+  if (!accepted) await winB.waitForTimeout(2000);
+}
+await winA.waitForTimeout(1500);
+const friendsOk = await winA.evaluate(async (bN) => {
   const r = await fetch('https://postacim.dev/api/friends', { credentials: 'include' });
   const d = await r.json();
-  const inc = (d.incoming || [])[0];
-  if (!inc) throw new Error('gelen istek yok');
-  const a = await fetch('https://postacim.dev/api/friends/requests/' + inc.id + '/accept', { method: 'POST', credentials: 'include' });
-  if (!a.ok) throw new Error('kabul başarısız ' + a.status);
-});
-await winA.waitForTimeout(1500);
-record('arkadaşlık kuruldu', true);
+  return (d.friends || []).some((f) => f.nick === bN);
+}, nickB);
+record('arkadaşlık kuruldu (doğrulanmış)', accepted && friendsOk, 'accepted=' + accepted + ' friendsOk=' + friendsOk);
 
 // ---- DM: alice mesaj atar, bob penceresinde decrypt ----
 await winA.reload(); await winA.waitForTimeout(4000);
-await winA.getByRole('button').filter({ hasText: new RegExp(nickB) }).first().click({ timeout: 20000 }).catch(() => {});
-await winA.waitForTimeout(1500);
+await reauthIfNeeded(winA); await winA.waitForTimeout(1500);
+await winA.locator('button[aria-label="Message ' + nickB + '"]').first().click({ timeout: 20000 }).catch(() => {});
+await winA.waitForTimeout(2500);
 // composer
 const composerA = winA.locator('textarea, [contenteditable], input[placeholder*="message" i]').last();
+try {
+  await composerA.waitFor({ timeout: 12000 });
+} catch {
+  await winA.screenshot({ path: shot('alice-dm-fail') });
+  const aria = await winA.evaluate(() => Array.from(document.querySelectorAll('button[aria-label]')).map((b) => b.getAttribute('aria-label')).filter(Boolean).slice(0, 25));
+  console.log('DM-DIAG aria:', JSON.stringify(aria));
+  const body = (await winA.textContent('body')).replace(/\s+/g, ' ').slice(0, 250);
+  console.log('DM-DIAG body:', body);
+}
 await composerA.fill('bant testi guguk');
 await composerA.press('Enter');
 await winA.waitForTimeout(2500);
 record('alice DM attı', true);
 await winB.reload(); await winB.waitForTimeout(4000);
-await winB.getByRole('button').filter({ hasText: new RegExp(nickA) }).first().click({ timeout: 20000 }).catch(() => {});
+await reauthIfNeeded(winB); await winB.waitForTimeout(1500);
+await winB.locator('button[aria-label="Message ' + nickA + '"]').first().click({ timeout: 20000 }).catch(() => {});
 await winB.waitForTimeout(2500);
-const bobBody = await winB.textContent('body');
-record('bob mesajı DECRYPT etti', bobBody.includes('bant testi guguk'), bobBody.includes('eski bir anahtar dönemi') ? 'zarf satırı VAR' : 'temiz');
+const composerB = winB.locator('textarea, [contenteditable], input[placeholder*="message" i]').last();
+let bobDmOpen = true;
+try {
+  await composerB.waitFor({ timeout: 10000 });
+} catch {
+  bobDmOpen = false;
+  await winB.screenshot({ path: shot('bob-dm-fail') });
+  const aria = await winB.evaluate(() => Array.from(document.querySelectorAll('button[aria-label]')).map((b) => b.getAttribute('aria-label')).filter(Boolean).slice(0, 30));
+  console.log('BOB-DM-DIAG aria:', JSON.stringify(aria));
+}
+let decrypted = false;
+if (bobDmOpen) {
+  await composerB.fill('anadolu cevabi');
+  await composerB.press('Enter');
+  await winB.waitForTimeout(2500);
+  const bodyB = await winB.textContent('body');
+  decrypted = bodyB.includes('bant testi guguk');
+}
+record('bob DM açıldı', bobDmOpen);
+record('bob mesajı DECRYPT etti', decrypted, decrypted ? 'temiz' : 'metin yok');
 await winB.screenshot({ path: shot('bob-dm') });
+
+// alice tarafı: bob'un cevabı geldi mi + avatar zoom hedefi
+await winA.waitForTimeout(2000);
+const aliceGot = (await winA.textContent('body')).includes('anadolu cevabi');
+record('alice bob cevabını gördü', aliceGot);
 
 // ---- avatar zoom: alice bob'un mesaj avatarına tıklar → member card → zoom ----
 const avatarBtnA = winA.locator('img[alt="avatar"]').filter({ hasNot: winA.locator('xpath=ancestor::*[contains(@class,"sidebar")]') }).first();
