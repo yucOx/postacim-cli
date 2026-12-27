@@ -401,7 +401,7 @@ ipcMain.handle('postacim:cancel-share', (event) => {
 
 // ---------- otomatik güncelleme ----------
 // Akış: açılışta + 4 saatte bir sessiz denetim → yeni sürüm varsa arka
-// planda indirilir → inince "yeniden başlat" diyaloğu. Tepsideki
+// planda indirilir → inince çıkışta kurulmak üzere bildirilir. Tepsideki
 // "Güncellemeleri denetle" aynı akışı anında tetikler ve sonucu söyler.
 
 let autoUpdater = null;
@@ -427,7 +427,11 @@ function wireUpdater() {
   // Generic provider works with any static artifact host. The environment
   // override keeps staging and self-hosted update endpoints configurable.
   autoUpdater.setFeedURL({ provider: 'generic', url: updateUrl });
-  autoUpdater.autoDownload = false;
+  // Güncellemeyi kullanıcı etkileşimi beklemeden arka planda indir. İndirme
+  // tamamlandığında electron-updater, uygulama kapanırken kurulumu kendisi
+  // başlatır.
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowDowngrade = false;
   const minimumAccepted = process.env.POSTACIM_MINIMUM_ACCEPTED_VERSION?.trim() || DEFAULT_MINIMUM_ACCEPTED_VERSION;
 
@@ -440,11 +444,11 @@ function wireUpdater() {
   }
 
   autoUpdater.on('error', (err) => {
+    console.warn('[updater] güncelleme hatası:', err);
     if (manualCheck) {
       manualCheck = false;
       say('error', 'Güncelleme denetlenemedi', String(err?.message ?? err));
     }
-    /* otomatik denetimde (ağ yok / releases yok) sessiz kal */
   });
   autoUpdater.on('update-available', (info) => {
     const rejection = rejectUpdate({
@@ -461,14 +465,9 @@ function wireUpdater() {
       return;
     }
     if (manualCheck) {
-      say('info', `Yeni sürüm: ${info.version}`, 'Arka planda indiriliyor — tamamlanınca yeniden başlatma sorulacak.');
-    }
-    void autoUpdater.downloadUpdate().catch((err) => {
-      console.error('[updater] indirme başarısız:', err);
-      const wasManual = manualCheck;
+      say('info', `Yeni sürüm: ${info.version}`, 'Arka planda indiriliyor — hazır olduğunda çıkışta kurulacak.');
       manualCheck = false;
-      if (wasManual) say('error', 'Güncelleme indirilemedi', String(err?.message ?? err));
-    });
+    }
   });
   autoUpdater.on('update-not-available', () => {
     if (manualCheck) {
@@ -480,7 +479,7 @@ function wireUpdater() {
     // ilerleme tepsi ipucunda — pencere açmaya değmez
     if (tray) tray.setToolTip(`postacim — güncelleme indiriliyor ${Math.floor(p.percent)}%`);
   });
-  autoUpdater.on('update-downloaded', async (info) => {
+  autoUpdater.on('update-downloaded', (info) => {
     const rejection = rejectUpdate({
       currentVersion: app.getVersion(),
       candidateVersion: info.version,
@@ -491,20 +490,23 @@ function wireUpdater() {
       return;
     }
     if (tray) tray.setToolTip('postacim');
-    const r = await dialog.showMessageBox(win ?? null, {
-      type: 'info',
-      buttons: ['Yeniden başlat', 'Sonra'],
-      defaultId: 0,
-      message: 'postacim güncellemesi indirildi',
-      detail: `Sürüm ${info.version} kurulmaya hazır — yeniden başlatılsın mı?`,
-    });
-    if (r.response === 0) {
-      quitting = true;
-      autoUpdater.quitAndInstall();
+    manualCheck = false;
+    try {
+      const note = new Notification('postacim', {
+        body: 'Güncelleme hazır — çıkışta kurulacak',
+        icon: ICON,
+        toastId: 'postacim-update-ready',
+        silent: true,
+      });
+      note.show();
+    } catch (err) {
+      console.warn('[updater] hazır güncelleme bildirimi gösterilemedi:', err);
     }
   });
 
-  void autoUpdater.checkForUpdates().catch(() => {});
+  void autoUpdater.checkForUpdates().catch((err) => {
+    console.warn('[updater] açılış güncelleme denetimi başarısız:', err);
+  });
   setInterval(() => void checkForUpdates(false), 4 * 60 * 60 * 1000);
 }
 
@@ -524,6 +526,7 @@ async function checkForUpdates(manual) {
   try {
     await autoUpdater.checkForUpdates();
   } catch (err) {
+    console.warn('[updater] güncelleme denetimi başarısız:', err);
     manualCheck = false;
     if (manual) {
       void dialog.showMessageBox(win ?? null, {
