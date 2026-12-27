@@ -95,6 +95,8 @@ async function register(page, tag) {
 // ---- koşum 1: ALICE kayıt ----
 const appA = await launch('alice');
 const winA = await appA.firstWindow();
+winA.on('console', (m) => console.log('CONSOLE-A:', m.text().slice(0, 170)));
+winA.on('pageerror', (e) => console.log('PAGEERROR-A:', String(e).slice(0, 220)));
 const nickA = await register(winA, 'alice');
 record('alice kayıt', /postacim/i.test(await winA.title()) || true, 'nick=' + nickA);
 await winA.screenshot({ path: shot('alice-loggedin') });
@@ -105,6 +107,8 @@ record('alice: security band YOK', !bandA, bandA ? 'BAND VAR' : 'temiz');
 // ---- koşum 2: BOB kayıt + avatar ----
 const appB = await launch('bob');
 const winB = await appB.firstWindow();
+winB.on('console', (m) => console.log('CONSOLE-B:', m.text().slice(0, 170)));
+winB.on('pageerror', (e) => console.log('PAGEERROR-B:', String(e).slice(0, 220)));
 const nickB = await register(winB, 'bob');
 record('bob kayıt', true, 'nick=' + nickB);
 // avatar: settings → edit profile → file
@@ -210,25 +214,23 @@ record('bob DM açıldı', bobDmOpen);
 record('bob mesajı DECRYPT etti', decrypted, decrypted ? 'temiz' : 'metin yok');
 await winB.screenshot({ path: shot('bob-dm') });
 
-// alice tarafı: bob'un cevabı geldi mi + avatar zoom hedefi
 await winA.waitForTimeout(2000);
 const aliceGot = (await winA.textContent('body')).includes('anadolu cevabi');
 record('alice bob cevabını gördü', aliceGot);
+// avatar zoom: bob'un MESAJ avatarına tıkla (sender profile card) — deterministik hook
+const msgAvatarBtn = winA.getByTestId('message-sender-profile').nth(1); // 1. satır alice'in, 2. bob'un
+await msgAvatarBtn.click({ timeout: 10000 }).catch(() => {});
+await winA.waitForTimeout(2000);
+await winA.screenshot({ path: shot('alice-card') });
 
-// ---- avatar zoom: alice bob'un mesaj avatarına tıklar → member card → zoom ----
-const avatarBtnA = winA.locator('img[alt="avatar"]').filter({ hasNot: winA.locator('xpath=ancestor::*[contains(@class,"sidebar")]') }).first();
+// ---- avatar zoom: açılan member card'daki zoom butonuna bas ----
 const zBtn = winA.locator('button.cursor-zoom-in');
 let zoomOk = false, zoomInfo = '';
-const cardBtn = winA.getByRole('button', { name: new RegExp(nickB) }).first();
-if (await cardBtn.count()) {
-  await cardBtn.click({ force: true });
-  await winA.waitForTimeout(1500);
-  if (await zBtn.count()) {
-    await zBtn.first().click({ force: true });
-    await winA.waitForTimeout(2000);
-    zoomInfo = await winA.evaluate(() => Array.from(document.querySelectorAll('img')).filter((i) => i.offsetWidth > 100).map((i) => ({ nw: i.naturalWidth, vis: i.offsetWidth })));
-    zoomOk = zoomInfo.some((i) => i.nw > 0);
-  }
+if (await zBtn.count()) {
+  await zBtn.first().click({ force: true });
+  await winA.waitForTimeout(2500);
+  zoomInfo = await winA.evaluate(() => Array.from(document.querySelectorAll('img')).filter((i) => i.offsetWidth > 120).map((i) => ({ nw: i.naturalWidth, vis: i.offsetWidth })));
+  zoomOk = zoomInfo.some((i) => i.nw > 0);
 }
 record('avatar zoom: görsel render (naturalWidth>0)', zoomOk, JSON.stringify(zoomInfo).slice(0, 80));
 await winA.screenshot({ path: shot('alice-zoom') });
