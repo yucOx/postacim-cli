@@ -29,9 +29,8 @@ const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
 const SMOKE = process.argv.includes('--smoke');
 
-/** Sabit dağıtım adresi — bu uygulama postacim'e özeldir: sunucu adresi
- *  sorulmaz, girilemez, doğrudan buraya bağlanır (Discord modeli). Başka
- *  sunucu yalnız geliştiricide bu sabit elle değiştirilerek test edilir. */
+/** Sabit dağıtım adresi — E2E koşuları POSTACIM_E2E_BASE ile yerel sunucuya
+ *  yönlendirilebilir; normal kurulumlarda doğrudan bu adrese bağlanır. */
 const PROD_SERVER = 'https://postacim.dev';
 
 // smoke test gerçek kullanıcı yapılandırmasını kirletmesin — config okumadan ÖNCE
@@ -82,11 +81,11 @@ function originOf(serverUrl) {
   return new URL(serverUrl).origin;
 }
 
-// Sunucu adresi tek kaynaktan gelir (PROD_SERVER) — harici giriş yolu yok.
+// Sunucu adresi tek kaynaktan gelir; E2E override hem pencereyi hem API'yi yönlendirir.
 // Secure-context muafiyeti switch'i app ready'den ÖNCE yazılmalı → senkron.
 const initialConfig = loadConfig();
 configureCameraBackend(app.commandLine, process.platform, initialConfig.pipeWireCamera);
-const serverUrl = normalizeServer(PROD_SERVER);
+const serverUrl = normalizeServer(process.env.POSTACIM_E2E_BASE || PROD_SERVER);
 const onionEndpoint = Boolean(serverUrl && new URL(serverUrl).hostname.toLowerCase().endsWith('.onion'));
 
 // Sunucu ayarı bu sürümde kullanıcı arayüzünden değiştirilmiyor. Geliştirici
@@ -150,7 +149,7 @@ const PINNED_CSP =
   "img-src 'self' data: blob:; " +
   "media-src 'self' blob:; " +
   "worker-src 'self' blob:; " +
-  "connect-src 'self' wss: https://postacim.dev https://challenges.cloudflare.com https://raw.githubusercontent.com; " +
+  `connect-src 'self' wss: ${serverUrl} ${serverUrl.replace(/^http/, 'ws')} https://challenges.cloudflare.com https://raw.githubusercontent.com; ` +
   "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; " +
   "require-trusted-types-for 'script'; trusted-types e2ee-worker";
@@ -214,7 +213,7 @@ function servePinnedFile(entry) {
 function wirePinnedWeb(ses) {
   const pinnedHost = new URL(serverUrl).hostname;
   const deniedLogged = new Set();
-  ses.protocol.handle('https', (req) => {
+  const pinnedHandler = (req) => {
     let u;
     try {
       u = new URL(req.url);
@@ -234,7 +233,9 @@ function wirePinnedWeb(ses) {
       return servePinnedFile(entry);
     }
     return ses.fetch(req, { bypassCustomProtocolHandlers: true, duplex: 'half' });
-  });
+  };
+  ses.protocol.handle('https', pinnedHandler);
+  if (serverUrl.startsWith('http://')) ses.protocol.handle('http', pinnedHandler);
   console.log(`[pinned] web bundle aktif: ${MANIFEST.files.length} dosya, host ${pinnedHost}`);
 }
 
@@ -564,7 +565,7 @@ async function bootstrap() {
     app.quit();
     return;
   }
-  if (MANIFEST) {
+  if (MANIFEST && !DEV_REMOTE) {
     wirePinnedWeb(session.fromPartition(PARTITION));
   } else {
     console.warn('[pinned] uzak geliştirme modu açık (--dev-remote veya POSTACIM_DEV_REMOTE=1)');
