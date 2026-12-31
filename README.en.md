@@ -161,6 +161,11 @@ and uploads the artifacts to a GitHub Release.
 - **Auto-update** — `electron-updater` points at this repository's
   Releases; `desktop-v*` tagged versions come from there. In-app: tray →
   Check for updates.
+  `POSTACIM_UPDATE_URL` requires HTTPS. Invalid URLs fall back to the
+  default GitHub feed. Set `POSTACIM_ALLOW_INSECURE_UPDATE=1` to allow
+  HTTP only for local testing.
+- **DevTools** — F12 works only with `--dev-remote` or
+  `POSTACIM_DEV_REMOTE=1`. This mode bypasses the embedded bundle.
 - **Web bundle drift** — the embedded web bundle carries the web code as
   of the moment it was embedded; it can lag behind the server's API
   version. The API compatibility window is kept wide; when the web code

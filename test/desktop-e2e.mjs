@@ -1,4 +1,7 @@
-// postacim masaüstü E2E — prod'a gerçek hesaplarla (lead koşar: xvfb-run -a node test/desktop-e2e.mjs)
+// UYARI: Yerel koşumda POSTACIM_E2E_BASE yerel sunucuya ayarlanmalıdır.
+// Varsayılan https://postacim.dev üretim ortamında gerçek hesaplar oluşturur
+// ve anahtar defterine yazma işlemlerine yol açar.
+// postacim masaüstü E2E — lead koşar: xvfb-run -a node test/desktop-e2e.mjs
 // Akış: alice kayıt → bob kayıt+avatar → arkadaşlık → DM → decrypt assert → avatar zoom assert → bant yok assert
 const PW = process.env.PLAYWRIGHT_PATH || 'playwright';
 const PW_URL = PW.endsWith('.mjs') || PW.includes('index.mjs') ? PW : new URL('file:///tmp/node_modules/playwright/index.mjs').href;
@@ -148,7 +151,7 @@ winA.on('console', (m) => console.log('CONSOLE-A:', m.text().slice(0, 170)));
 winA.on('pageerror', (e) => console.log('PAGEERROR-A:', String(e).slice(0, 220)));
 const nickA = await register(winA, 'alice');
 await startWsProbe(winA, 'alice');
-record('alice kayıt', /postacim/i.test(await winA.title()) || true, 'nick=' + nickA);
+record('alice kayıt', await winA.getByRole('button', { name: /log out/i }).isVisible(), 'nick=' + nickA);
 await winA.screenshot({ path: shot('alice-loggedin') });
 // band yok assertion (alice)
 const bandA = await bandCheck(winA);
@@ -161,7 +164,7 @@ winB.on('console', (m) => console.log('CONSOLE-B:', m.text().slice(0, 170)));
 winB.on('pageerror', (e) => console.log('PAGEERROR-B:', String(e).slice(0, 220)));
 const nickB = await register(winB, 'bob');
 await startWsProbe(winB, 'bob');
-record('bob kayıt', true, 'nick=' + nickB);
+record('bob kayıt', await winB.getByRole('button', { name: /log out/i }).isVisible(), 'nick=' + nickB);
 // avatar: settings → edit profile → file
 const dataUrl = await winB.evaluate(() => {
   const c = document.createElement('canvas'); c.width = 256; c.height = 256;
@@ -180,11 +183,15 @@ await winB.waitForTimeout(1000);
 await winB.getByRole('button', { name: /edit profile/i }).first().click({ timeout: 15000 });
 await winB.waitForTimeout(1200);
 const fileInput = winB.locator('input[type="file"]').first();
+const avatarUpload = winB.waitForResponse((response) =>
+  response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/users/me/avatar',
+  { timeout: 30000 });
 await fileInput.setInputFiles([{ name: 'avatar.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') }]);
 await winB.waitForTimeout(1200);
 await winB.getByRole('button').filter({ hasText: /^save$/i }).first().click({ timeout: 15000 }).catch(() => {});
 await winB.waitForTimeout(2500);
-record('bob avatar upload', true);
+const avatarResponse = await avatarUpload;
+record('bob avatar upload', avatarResponse.ok(), 'HTTP ' + avatarResponse.status());
 await winB.screenshot({ path: shot('bob-avatar') });
 
 // ---- arkadaşlık: alice → request; bob kabul (API, kendi oturumuyla) ----
@@ -238,7 +245,7 @@ try {
 await composerA.fill('bant testi guguk');
 await composerA.press('Enter');
 await winA.waitForTimeout(2500);
-record('alice DM attı', true);
+record('alice DM attı', await winA.getByText('bant testi guguk', { exact: true }).first().isVisible());
 await winB.reload(); await winB.waitForTimeout(4000);
 await reauthIfNeeded(winB); await winB.waitForTimeout(1500);
 await winB.locator('button[aria-label="Message ' + nickA + '"]').first().click({ timeout: 20000 }).catch(() => {});
@@ -334,16 +341,15 @@ await step('alice-invite-bob', async () => {
       console.log(`CHANNEL-DIAG invite attempt ${attempt}: bob popup not received`);
     }
   }
+  record('alice bob için community daveti gönderdi', popupSeen, popupSeen ? 'popup alındı' : '3 denemede popup yok');
   if (!popupSeen) {
     const finalDiag = await winB.evaluate(() => ({
       buttons: Array.from(document.querySelectorAll('button')).filter((b) => b.getClientRects().length > 0).map((b) => b.getAttribute('aria-label') || b.textContent?.trim()).filter(Boolean),
       body: document.body.innerText.slice(0, 1000),
     }));
     console.log('CHANNEL-DIAG bob invite retries exhausted:', JSON.stringify(finalDiag));
-    record('alice bob için community daveti gönderdi', false, '3 denemede popup yok');
     throw new Error('bob community invite popup did not arrive after 3 attempts');
   }
-  record('alice bob için community daveti gönderdi', true, 'popup alındı');
 });
 // v1.7.4 bundle InvitePrompt uses body text "invited you to the … server" and button "accept".
 console.log('CHANNEL-DIAG wsprobe alice:', JSON.stringify(await winA.evaluate(() => window.__wsProbe || [])));

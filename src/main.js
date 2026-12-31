@@ -23,7 +23,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { execFile, execFileSync } from 'node:child_process';
 import { createSystemAudio } from './system-audio.js';
-import { rejectUpdate } from './updateGuard.mjs';
+import { blockServerLoad, compareVersions, configureUpdates, isServerPath, rejectUpdate } from './updateGuard.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -123,6 +123,9 @@ function loadPinnedManifest() {
     if (!manifest || !Array.isArray(manifest.files) || manifest.files.length === 0) {
       throw new Error('manifest.files eksik veya boş');
     }
+    if (typeof manifest.commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(manifest.commit)) {
+      throw new Error('manifest.commit eksik veya geçersiz');
+    }
     for (const entry of manifest.files) {
       if (!entry || typeof entry.path !== 'string' || !/^\/[A-Za-z0-9._/-]+$/.test(entry.path) ||
           typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256)) {
@@ -136,8 +139,6 @@ function loadPinnedManifest() {
 }
 
 const { manifest: MANIFEST, error: MANIFEST_ERROR } = loadPinnedManifest();
-/** veri/sinyal yolları — bunlar gerçek ağa iner */
-const PINNED_PASS = ['/api', '/ws', '/livekit'];
 /** index.html'e eklenen CSP — web'in nginx conf'undaki politikanın masaüstü
  *  uyarlaması (wss + sabit sunucu adresi). wasm-unsafe-eval şart: hash-wasm
  *  (Argon2id) ve libsodium tarayıcıda WASM derliyor (bkz. web/src/csp.test.ts);
@@ -149,7 +150,7 @@ const PINNED_CSP =
   "img-src 'self' data: blob:; " +
   "media-src 'self' blob:; " +
   "worker-src 'self' blob:; " +
-  `connect-src 'self' wss: ${serverUrl} ${serverUrl.replace(/^http/, 'ws')} https://challenges.cloudflare.com https://raw.githubusercontent.com; ` +
+  `connect-src 'self' ${serverUrl} ${serverUrl.replace(/^http/, 'ws')} https://challenges.cloudflare.com https://raw.githubusercontent.com; ` +
   "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; " +
   "require-trusted-types-for 'script'; trusted-types e2ee-worker";
@@ -220,7 +221,11 @@ function wirePinnedWeb(ses) {
     } catch {
       return ses.fetch(req, { bypassCustomProtocolHandlers: true, duplex: 'half' });
     }
-    if (u.hostname === pinnedHost && !PINNED_PASS.some((p) => u.pathname.startsWith(p))) {
+    if (u.hostname === pinnedHost && isServerPath(u.pathname)) {
+      if (req.mode === 'navigate' || req.headers.get('sec-fetch-mode') === 'navigate') {
+        return new Response('engellendi', { status: 403 });
+      }
+    } else if (u.hostname === pinnedHost) {
       const rel = u.pathname === '/' ? '/index.html' : u.pathname;
       const entry = MANIFEST.files.find((f) => f.path === rel);
       if (!entry) {
@@ -420,26 +425,20 @@ function wireUpdater() {
   let updateUrl = configuredUpdateUrl;
   try {
     const parsedUpdateUrl = new URL(configuredUpdateUrl);
-    if (!['http:', 'https:'].includes(parsedUpdateUrl.protocol)) throw new Error('HTTP(S) gerekli');
+    const allowHttp = process.env.POSTACIM_ALLOW_INSECURE_UPDATE === '1';
+    if (parsedUpdateUrl.protocol !== 'https:' && !(allowHttp && parsedUpdateUrl.protocol === 'http:')) {
+      throw new Error('HTTPS gerekli');
+    }
   } catch (error) {
     console.warn(`[updater] geçersiz POSTACIM_UPDATE_URL, varsayılan kullanılacak: ${error.message}`);
     updateUrl = 'https://github.com/yucOx/postacim-cli/releases/latest/download';
   }
-  // Generic provider works with any static artifact host. The environment
-  // override keeps staging and self-hosted update endpoints configurable.
-  autoUpdater.setFeedURL({ provider: 'generic', url: updateUrl });
-  // Güncellemeyi kullanıcı etkileşimi beklemeden arka planda indir. İndirme
-  // tamamlandığında electron-updater, uygulama kapanırken kurulumu kendisi
-  // başlatır.
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowDowngrade = false;
   const minimumAccepted = process.env.POSTACIM_MINIMUM_ACCEPTED_VERSION?.trim() || DEFAULT_MINIMUM_ACCEPTED_VERSION;
 
   const say = (type, message, detail) => {
     void dialog.showMessageBox(win ?? null, { type, message, detail, buttons: ['Tamam'] });
   };
-  if (rejectUpdate({ currentVersion: app.getVersion(), candidateVersion: app.getVersion(), minimumAccepted }) === 'current-below-minimum') {
+  if (compareVersions(app.getVersion(), minimumAccepted) < 0) {
     console.warn(`[updater] mevcut sürüm minimum kabul edilen sürümün altında: ${app.getVersion()} < ${minimumAccepted}`);
     say('warning', 'Sürüm güncellemesi gerekli', `Bu sürüm (${app.getVersion()}) artık kabul edilmiyor. Minimum sürüm ${minimumAccepted}.`);
   }
@@ -451,14 +450,8 @@ function wireUpdater() {
       say('error', 'Güncelleme denetlenemedi', String(err?.message ?? err));
     }
   });
-  autoUpdater.on('update-available', (info) => {
-    const rejection = rejectUpdate({
-      currentVersion: app.getVersion(),
-      candidateVersion: info.version,
-      minimumAccepted,
-    });
+  configureUpdates(autoUpdater, updateUrl, app.getVersion(), minimumAccepted, (info, rejection) => {
     if (rejection) {
-      console.warn(`[updater] sürüm reddedildi (${rejection}): ${info.version}`);
       if (manualCheck) {
         manualCheck = false;
         say('warning', 'Güncelleme reddedildi', `Sürüm ${info.version} güvenlik politikasıyla kabul edilmedi (${rejection}).`);
@@ -487,6 +480,7 @@ function wireUpdater() {
       minimumAccepted,
     });
     if (rejection) {
+      autoUpdater.autoInstallOnAppQuit = false;
       console.warn(`[updater] indirilen sürüm kurulmadan reddedildi (${rejection}): ${info.version}`);
       return;
     }
@@ -566,6 +560,7 @@ async function bootstrap() {
     return;
   }
   if (MANIFEST && !DEV_REMOTE) {
+    console.info(`[pinned] web commit: ${MANIFEST.commit}`);
     wirePinnedWeb(session.fromPartition(PARTITION));
   } else {
     console.warn('[pinned] uzak geliştirme modu açık (--dev-remote veya POSTACIM_DEV_REMOTE=1)');
@@ -637,9 +632,8 @@ function createMainWindow() {
       }
     });
   }
-  void win.loadURL(serverUrl);
-
   wireSession(win.webContents.session, origin);
+  void win.loadURL(serverUrl);
   wireWindowEvents();
   createTray();
   wireUpdater();
@@ -647,6 +641,11 @@ function createMainWindow() {
 
 /** izinler + ekran paylaşımı + dış bağlantı — yalnız kendi sunucu kaynağına */
 function wireSession(ses, origin) {
+  // Cover redirects, subframes and programmatic loads as well as clicked links.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: blockServerLoad(details, origin) });
+  });
+
   const ALLOWED = new Set(['media', 'fullscreen', 'notifications', 'pointerLock', 'clipboard-sanitized-write']);
   ses.setPermissionRequestHandler((wc, permission, callback) => {
     try {
@@ -699,6 +698,10 @@ function wireSession(ses, origin) {
     wc.on('will-navigate', (e, target) => {
       try {
         const parsed = new URL(target);
+        if (parsed.origin === origin && isServerPath(parsed.pathname)) {
+          e.preventDefault();
+          return;
+        }
         if (parsed.origin !== origin || !['http:', 'https:'].includes(parsed.protocol)) {
           e.preventDefault();
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') void shell.openExternal(parsed.toString());
@@ -742,7 +745,7 @@ function wireWindowEvents() {
   // menü yok → kısayollar elle
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type !== 'keyDown') return;
-    if (input.key === 'F12') win?.webContents.toggleDevTools();
+    if (DEV_REMOTE && input.key === 'F12') win?.webContents.toggleDevTools();
     else if (input.key === 'r' && (input.control || input.meta)) win?.webContents.reload();
   });
 }

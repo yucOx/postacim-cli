@@ -167,6 +167,11 @@ npm run dist
 - **Otomatik güncelleme** — `electron-updater` bu deponun Releases'ine
   bağlanır; `desktop-v*` etiketli sürümler oradan gelir.
   Uygulama içinden: tepsi → Güncellemeleri denetle.
+  `POSTACIM_UPDATE_URL` HTTPS gerektirir. Geçersiz adreslerde varsayılan
+  GitHub adresi kullanılır. Yalnızca yerel testlerde HTTP için
+  `POSTACIM_ALLOW_INSECURE_UPDATE=1` ayarlayın.
+- **Geliştirici araçları** — F12 yalnızca `--dev-remote` veya
+  `POSTACIM_DEV_REMOTE=1` ile çalışır. Bu mod gömülü paketi atlar.
 - **Web bundle sürüm kayması** — gömülü web paketi, gömüldüğü andaki web
   kodunu taşır; sunucu API sürümünün gerisine düşebilir. API uyumluluk
   penceresi geniş tutulur; web kodu değişince yeni uygulama sürümü
