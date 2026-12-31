@@ -27,8 +27,10 @@ fi
 SRC="$(mktemp -d /tmp/postacim-web-src.XXXXXX)"
 trap 'rm -rf "$SRC"' EXIT
 
-echo "[web:embed] klon: $GIT_URL @ $POSTACIM_REF"
+echo "[web:embed] klon: $POSTACIM_REF"
 git clone --depth 1 --branch "$POSTACIM_REF" "$GIT_URL" "$SRC"
+WEB_COMMIT="$(git -C "$SRC" rev-parse HEAD)"
+WEB_COMMITTED_AT="$(git -C "$SRC" show -s --format=%cI "$WEB_COMMIT")"
 
 # Güncel sürümlerde CI ile aynı npm workspace kilidini kullan.
 echo "[web:embed] kurulum + build"
@@ -46,11 +48,11 @@ cp -r "$SRC/web/dist" "$ROOT/webapp"
 # manifest: her dosyanın (manifest'in kendisi hariç) sha256'i; yollar
 # '/' köklü, index.html dahil. main.js bu listedeki hash'lerle servis
 # öncesi doğrulama yapar.
-node - "$ROOT/webapp" <<'NODE'
+node - "$ROOT/webapp" "$WEB_COMMIT" "$WEB_COMMITTED_AT" <<'NODE'
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const root = process.argv[2];
+const [root, commit, committed_at] = process.argv.slice(2);
 const files = [];
 (function walk(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -66,7 +68,7 @@ const files = [];
 files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 fs.writeFileSync(
   path.join(root, 'manifest.json'),
-  JSON.stringify({ files }, null, 2) + '\n',
+  JSON.stringify({ commit, committed_at, files }, null, 2) + '\n',
 );
 console.log(`[web:embed] manifest: ${files.length} dosya`);
 console.log(`[web:embed] ilk kayıt: ${files[0].path} ${files[0].sha256.slice(0, 16)}…`);
